@@ -701,7 +701,7 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
                 return;
             }
 
-           List<EggHuntEvent.EggHunter> topHunters = Facepunch.new List<EggHuntEvent.EggHunter>();
+           List<EggHuntEvent.EggHunter> topHunters = new List<EggHuntEvent.EggHunter>();
             foreach (KeyValuePair<ulong, EggHuntEvent.EggHunter> eggHunter in entity._eggHunters)
             {
                 topHunters.Add(eggHunter.Value);
