@@ -35,6 +35,7 @@ namespace Oxide.Plugins
         private string[] _profanities;
         private Timer _timerQueue;
         private Timer _timerQueueCooldown;
+        private readonly List<Timer> _deepSeaWarningTimers = new List<Timer>();
         private ulong _entityID;
         private Vector3 _locationLargeOilRig;
         private Vector3 _locationOilRig;
@@ -87,7 +88,17 @@ namespace Oxide.Plugins
 
         private void Unload()
         {
+            ClearDeepSeaWarningTimers();
             Application.logMessageReceivedThreaded -= HandleLog;
+        }
+
+        private void ClearDeepSeaWarningTimers()
+        {
+            foreach (var t in _deepSeaWarningTimers)
+            {
+                try { t.Destroy(); } catch { }
+            }
+            _deepSeaWarningTimers.Clear();
         }
 
         private void OnServerInitialized(bool isStartup)
@@ -258,7 +269,28 @@ namespace Oxide.Plugins
 
             [JsonProperty(PropertyName = "Vanish settings")]
             public EventSettings VanishSettings = new EventSettings();
+
+            [JsonProperty(PropertyName = "Deep Sea settings")]
+            public DeepSeaSettings DeepSeaSettings = new DeepSeaSettings();
         }
+        private class DeepSeaSettings
+        {
+            [JsonProperty(PropertyName = "WebhookURL")]
+            public string WebhookURL = "";
+
+            [JsonProperty(PropertyName = "Enabled?")]
+            public bool Enabled = false;
+
+            [JsonProperty(PropertyName = "Closing alert threshold (minutes)")]
+            public int ClosingAlertThresholdMinutes = 45;
+
+            [JsonProperty(PropertyName = "Closing alert interval (minutes)")]
+            public int ClosingAlertIntervalMinutes = 5;
+
+            [JsonProperty(PropertyName = "Fallback wipe duration (seconds)")]
+            public int FallbackWipeDurationSeconds = 10800;
+        }
+
 
         private class GlobalSettings
         {
@@ -395,6 +427,9 @@ namespace Oxide.Plugins
                 public const string UserNameUpdated = Base + nameof(UserNameUpdated);
                 public const string UserUnbanned = Base + nameof(UserUnbanned);
                 public const string UserUnmuted = Base + nameof(UserUnmuted);
+                public const string DeepSeaOpened = Base + nameof(DeepSeaOpened);
+                public const string DeepSeaClosingSoon = Base + nameof(DeepSeaClosingSoon);
+                public const string DeepSeaClosed = Base + nameof(DeepSeaClosed);
             }
 
             public static class Permission
@@ -506,6 +541,9 @@ namespace Oxide.Plugins
                 [LangKeys.Event.UserNameUpdated] = ":label: {time} `{0}` changed name to `{1}` SteamID: `{2}`",
                 [LangKeys.Event.UserUnbanned] = ":ok: {time} Player `{0}` SteamID: `{1}` IP: `{2}` was unbanned",
                 [LangKeys.Event.UserUnmuted] = ":speaker: {time} `{0}` was unmuted `{1}`",
+                [LangKeys.Event.DeepSeaOpened] = ":ocean: {time} Deep Sea has opened",
+                [LangKeys.Event.DeepSeaClosingSoon] = ":warning: {time} Deep Sea closing soon - {0}",
+                [LangKeys.Event.DeepSeaClosed] = ":ocean: {time} Deep Sea has closed",
                 [LangKeys.Format.CargoShip] = "Cargo Ship",
                 [LangKeys.Format.Created] = "created",
                 [LangKeys.Format.Day] = "day",
@@ -1219,6 +1257,89 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
 
         #endregion
 
+
+        private void OnDeepSeaOpened(DeepSeaManager deepSeaManager)
+        {
+            var settings = _configData.DeepSeaSettings;
+            ClearDeepSeaWarningTimers();
+
+            if (!settings.Enabled) return;
+
+            DiscordSendMessage(Lang(LangKeys.Event.DeepSeaOpened), settings.WebhookURL);
+
+            // Determine total duration: prefer runtime value, fall back to config
+            int totalSeconds = 0;
+            try
+            {
+                object duration = null;
+                var prop = typeof(DeepSea).GetProperty("wipeDuration", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+
+                if (prop != null)
+                {
+                    duration = prop.GetValue(null);
+                }
+                else
+                {
+                    var field = typeof(DeepSea).GetField("wipeDuration", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (field != null)
+                    {
+                        duration = field.GetValue(null);
+                    }
+                }
+
+                if (duration is IConvertible)
+                {
+                    double seconds = Convert.ToDouble(duration);
+                    if (seconds > 0)
+                    {
+                        totalSeconds = (int)seconds;
+                    }
+                }
+            }
+            catch
+            {
+                // Reflection failed, use fallback below.
+            }
+
+            if (totalSeconds <= 0)
+            {
+                totalSeconds = settings.FallbackWipeDurationSeconds;
+            }
+
+            if (totalSeconds <= 0)
+            {
+                totalSeconds = 10800;
+            }
+
+            // Sanitize threshold and interval
+            int thresholdMinutes = Math.Max(1, settings.ClosingAlertThresholdMinutes);
+            int intervalMinutes = Math.Max(1, settings.ClosingAlertIntervalMinutes);
+
+            for (int remainingMinutes = thresholdMinutes; remainingMinutes > 0; remainingMinutes -= intervalMinutes)
+            {
+                int secondsUntilWarning = totalSeconds - (remainingMinutes * 60);
+                if (secondsUntilWarning <= 0) continue;
+
+                int delaySeconds = Math.Max(1, secondsUntilWarning);
+                string remainingTime = remainingMinutes == 1 ? "1 minute remaining" : $"{remainingMinutes} minutes remaining";
+                var t = timer.Once(delaySeconds, () =>
+                {
+                    DiscordSendMessage(Lang(LangKeys.Event.DeepSeaClosingSoon, null, remainingTime), settings.WebhookURL);
+                });
+                _deepSeaWarningTimers.Add(t);
+            }
+        }
+
+        private void OnDeepSeaClosed(DeepSeaManager deepSeaManager)
+        {
+            var settings = _configData.DeepSeaSettings;
+            ClearDeepSeaWarningTimers();
+
+            if (!settings.Enabled) return;
+
+            DiscordSendMessage(Lang(LangKeys.Event.DeepSeaClosed), settings.WebhookURL);
+        }
+
         #endregion Events Hooks
 
         #region Core Methods
@@ -1779,6 +1900,9 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
             Unsubscribe(nameof(OnUserUnbanned));
             Unsubscribe(nameof(OnVanishDisappear));
             Unsubscribe(nameof(OnVanishReappear));
+            ClearDeepSeaWarningTimers();
+            Unsubscribe(nameof(OnDeepSeaOpened));
+            Unsubscribe(nameof(OnDeepSeaClosed));
         }
 
         public void SubscribeHooks()
@@ -1956,6 +2080,12 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
             {
                 Subscribe(nameof(OnVanishDisappear));
                 Subscribe(nameof(OnVanishReappear));
+            }
+
+            if (_configData.DeepSeaSettings.Enabled)
+            {
+                Subscribe(nameof(OnDeepSeaOpened));
+                Subscribe(nameof(OnDeepSeaClosed));
             }
 
             if (_configData.ErrorSettings.Enabled)
