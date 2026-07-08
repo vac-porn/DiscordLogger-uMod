@@ -1272,16 +1272,27 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
             try
             {
                 object duration = null;
-                var prop = typeof(DeepSea).GetProperty("wipeDuration", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                Type deepSeaType = null;
 
-                if (prop != null)
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
                 {
-                    duration = prop.GetValue(null);
+                    deepSeaType = assembly.GetType("ConVar.DeepSea") ?? assembly.GetType("DeepSea");
+                    if (deepSeaType != null)
+                    {
+                        break;
+                    }
                 }
-                else
+
+                if (deepSeaType != null)
                 {
-                    var field = typeof(DeepSea).GetField("wipeDuration", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
-                    if (field != null)
+                    var prop = deepSeaType.GetProperty("wipeDuration", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (prop != null)
+                    {
+                        duration = prop.GetValue(null);
+                    }
+
+                    var field = deepSeaType.GetField("wipeDuration", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (duration == null && field != null)
                     {
                         duration = field.GetValue(null);
                     }
