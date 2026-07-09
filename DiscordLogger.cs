@@ -36,6 +36,8 @@ namespace Oxide.Plugins
         private Timer _timerQueue;
         private Timer _timerQueueCooldown;
         private readonly List<Timer> _deepSeaWarningTimers = new List<Timer>();
+        private bool _deepSeaCloseLogged;
+        private bool _deepSeaOpenLogged;
         private ulong _entityID;
         private Vector3 _locationLargeOilRig;
         private Vector3 _locationOilRig;
@@ -279,7 +281,7 @@ namespace Oxide.Plugins
             public string WebhookURL = "";
 
             [JsonProperty(PropertyName = "Enabled?")]
-            public bool Enabled = false;
+            public bool Enabled = true;
 
             [JsonProperty(PropertyName = "Closing alert threshold (minutes)")]
             public int ClosingAlertThresholdMinutes = 45;
@@ -347,6 +349,10 @@ namespace Oxide.Plugins
                 if (_configData == null)
                 {
                     LoadDefaultConfig();
+                    SaveConfig();
+                }
+                else
+                {
                     SaveConfig();
                 }
             }
@@ -1260,10 +1266,30 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
 
         private void OnDeepSeaOpened(DeepSeaManager deepSeaManager)
         {
+            HandleDeepSeaOpened();
+        }
+
+        private void OnDeepSeaOpen(DeepSeaManager deepSeaManager)
+        {
+            HandleDeepSeaOpened();
+        }
+
+        private void HandleDeepSeaOpened()
+        {
             var settings = _configData.DeepSeaSettings;
+
+            if (!settings.Enabled)
+            {
+                ClearDeepSeaWarningTimers();
+                return;
+            }
+
+            if (_deepSeaOpenLogged) return;
+
             ClearDeepSeaWarningTimers();
 
-            if (!settings.Enabled) return;
+            _deepSeaOpenLogged = true;
+            _deepSeaCloseLogged = false;
 
             DiscordSendMessage(Lang(LangKeys.Event.DeepSeaOpened), settings.WebhookURL);
 
@@ -1343,10 +1369,24 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
 
         private void OnDeepSeaClosed(DeepSeaManager deepSeaManager)
         {
+            HandleDeepSeaClosed();
+        }
+
+        private void OnDeepSeaClose(DeepSeaManager deepSeaManager)
+        {
+            HandleDeepSeaClosed();
+        }
+
+        private void HandleDeepSeaClosed()
+        {
             var settings = _configData.DeepSeaSettings;
             ClearDeepSeaWarningTimers();
 
             if (!settings.Enabled) return;
+            if (_deepSeaCloseLogged) return;
+
+            _deepSeaCloseLogged = true;
+            _deepSeaOpenLogged = false;
 
             DiscordSendMessage(Lang(LangKeys.Event.DeepSeaClosed), settings.WebhookURL);
         }
@@ -1912,6 +1952,8 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
             Unsubscribe(nameof(OnVanishDisappear));
             Unsubscribe(nameof(OnVanishReappear));
             ClearDeepSeaWarningTimers();
+            Unsubscribe(nameof(OnDeepSeaOpen));
+            Unsubscribe(nameof(OnDeepSeaClose));
             Unsubscribe(nameof(OnDeepSeaOpened));
             Unsubscribe(nameof(OnDeepSeaClosed));
         }
@@ -2095,6 +2137,8 @@ private void CanHackCrate(BasePlayer player, HackableLockedCrate crate)
 
             if (_configData.DeepSeaSettings.Enabled)
             {
+                Subscribe(nameof(OnDeepSeaOpen));
+                Subscribe(nameof(OnDeepSeaClose));
                 Subscribe(nameof(OnDeepSeaOpened));
                 Subscribe(nameof(OnDeepSeaClosed));
             }

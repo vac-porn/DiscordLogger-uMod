@@ -189,7 +189,7 @@ Simple plugin to display server events in a Discord channels using [Webhooks](ht
   },
   "Deep Sea settings": {
     "WebhookURL": "",
-    "Enabled?": false,
+    "Enabled?": true,
     "Closing alert threshold (minutes)": 45,
     "Closing alert interval (minutes)": 5,
     "Fallback wipe duration (seconds)": 10800
